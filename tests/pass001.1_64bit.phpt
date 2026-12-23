@@ -2,6 +2,12 @@
 JSON (https://www.json.org/JSON_checker/test/pass1.json)
 --INI--
 serialize_precision=-1
+--SKIPIF--
+<?php
+if (PHP_INT_SIZE != 8) die("skip this test is for 64bit platform only");
+?>
+--XFAIL--
+Numbers that overflow a float are decoded as NULL (issue 14)
 --FILE--
 <?php
 /* Modified to test unescaped UNICODE as keys and values.
@@ -213,8 +219,7 @@ array(14) {
     string(1) "\"
     ["controls"]=>
     string(5) "
-
-	"
+	"
     ["slash"]=>
     string(5) "/ & /"
     ["alpha"]=>
@@ -327,8 +332,7 @@ array(14) {
     ["quotes"]=>
     string(27) "&#34; " %22 0x22 034 &#x22;"
     ["/\"쫾몾ꮘﳞ볚
-
-	`1~!@#$%^&*()_+-=[]{}|;:',./<>?"]=>
+	`1~!@#$%^&*()_+-=[]{}|;:',./<>?"]=>
     string(23) "A key can be any string"
   }
   [9]=>
@@ -394,8 +398,7 @@ array(14) {
     string(1) "\"
     ["controls"]=>
     string(5) "
-
-	"
+	"
     ["slash"]=>
     string(5) "/ & /"
     ["alpha"]=>
@@ -508,8 +511,7 @@ array(14) {
     ["quotes"]=>
     string(27) "&#34; " %22 0x22 034 &#x22;"
     ["/\"쫾몾ꮘﳞ볚
-
-	`1~!@#$%^&*()_+-=[]{}|;:',./<>?"]=>
+	`1~!@#$%^&*()_+-=[]{}|;:',./<>?"]=>
     string(23) "A key can be any string"
   }
   [9]=>
@@ -566,7 +568,7 @@ array(14) {
     [""]=>
     int(0)
     ["E no ."]=>
-    %s(4000000000000)
+    int(4000000000000)
     ["zero"]=>
     int(0)
     ["one"]=>
@@ -579,8 +581,7 @@ array(14) {
     string(1) "\"
     ["controls"]=>
     string(5) "
-
-	"
+	"
     ["slash"]=>
     string(5) "/ & /"
     ["alpha"]=>
@@ -693,8 +694,7 @@ array(14) {
     ["quotes"]=>
     string(27) "&#34; " %22 0x22 034 &#x22;"
     ["/\"쫾몾ꮘﳞ볚
-
-	`1~!@#$%^&*()_+-=[]{}|;:',./<>?"]=>
+	`1~!@#$%^&*()_+-=[]{}|;:',./<>?"]=>
     string(23) "A key can be any string"
   }
   [9]=>
@@ -747,7 +747,7 @@ array(14) {
     [""]=>
     int(0)
     ["E no ."]=>
-    %s(4000000000000)
+    int(4000000000000)
     ["zero"]=>
     int(0)
     ["one"]=>
@@ -760,8 +760,7 @@ array(14) {
     string(1) "\"
     ["controls"]=>
     string(5) "
-
-	"
+	"
     ["slash"]=>
     string(5) "/ & /"
     ["alpha"]=>
@@ -874,8 +873,7 @@ array(14) {
     ["quotes"]=>
     string(27) "&#34; " %22 0x22 034 &#x22;"
     ["/\"쫾몾ꮘﳞ볚
-
-	`1~!@#$%^&*()_+-=[]{}|;:',./<>?"]=>
+	`1~!@#$%^&*()_+-=[]{}|;:',./<>?"]=>
     string(23) "A key can be any string"
   }
   [9]=>

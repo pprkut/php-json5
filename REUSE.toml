@@ -20,13 +20,13 @@ SPDX-License-Identifier = "PHP-3.01"
 [[annotations]]
 path = [
     "tests/001.phpt",
-    "tests/008.phpt.disabled",
+    "tests/008.phpt",
     "tests/json5_basic_json.phpt",
     "tests/json5_invalid_input.phpt",
     "tests/json5_invalid_json.phpt",
-    "tests/pass001.1.phpt.disabled",
-    "tests/pass001.1_64bit.phpt.disabled",
-    "tests/pass001.phpt.disabled",
+    "tests/pass001.1.phpt",
+    "tests/pass001.1_64bit.phpt",
+    "tests/pass001.phpt",
     "tests/pass002.phpt",
     "tests/pass003.phpt",
 ]

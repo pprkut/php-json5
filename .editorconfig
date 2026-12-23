@@ -29,3 +29,9 @@ indent_style = unset
 indent_size = unset
 insert_final_newline = unset
 trim_trailing_whitespace = unset
+
+# The output has control characters, which make it look like a binary file, and
+# a carriage return.
+[tests/pass001*.phpt]
+charset = unset
+end_of_line = unset
