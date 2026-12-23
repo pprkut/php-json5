@@ -27,6 +27,14 @@ jobs:
           php-version: ${{ matrix.php-version }}
           coverage: none
 
+      # The runner image has several LLVM versions installed. Make bindgen load
+      # the libclang that belongs to the default clang, whose headers it uses.
+      - name: Select libclang
+        run: |
+          libdir="$(realpath "$(clang -print-resource-dir)/../..")"
+          ls "$libdir"/libclang*.so*
+          echo "LIBCLANG_PATH=$libdir" >> "$GITHUB_ENV"
+
       - name: Build
         run: cargo build --release --verbose
 
