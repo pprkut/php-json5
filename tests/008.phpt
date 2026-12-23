@@ -1,7 +1,5 @@
 --TEST--
 json5_decode() with large integers
---XFAIL--
-The $flags parameter is not supported yet (issue 17)
 --FILE--
 <?php
 $json = '{"largenum":123456789012345678901234567890}';
