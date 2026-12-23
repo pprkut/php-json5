@@ -57,5 +57,6 @@ array(6) {
 
 ## Differences with `json_decode()`
 
-- Numbers that don't fit into a 64-bit integer or a finite float result in an error instead of being
-  converted to a float (or `INF`)
+- `-0` is decoded as a float (`-0.0`) instead of an integer
+- Hexadecimal numbers that don't fit into a 128-bit integer result in an error. Other integers that
+  are too big for a PHP integer are converted to a float, like in `json_decode()`.

@@ -7,7 +7,8 @@ use ext_php_rs::exception::PhpResult;
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
-use serde_json::Value;
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use std::fmt::{self, Formatter};
 
 /// A bool argument that accepts any scalar, like a bool parameter in PHP's weak mode
 pub struct WeakBool(bool);
@@ -22,57 +23,105 @@ impl<'a> FromZval<'a> for WeakBool {
     }
 }
 
-fn convert(json5: Value, associative: bool) -> PhpResult<Zval> {
-    let mut zv = Zval::new();
+/// The PHP value for a JSON5 value, with objects as associative arrays if `ASSOCIATIVE` is set
+///
+/// It's built directly while parsing. `serde_json::Value` can't represent all JSON5 values, like
+/// `Infinity` and `NaN`.
+struct Decoded<const ASSOCIATIVE: bool>(Zval);
 
-    match json5 {
-        Value::String(s) => {
-            zv.set_string(&s, false)
-                .map_err(|_| "String value could not be mapped")?;
-        }
-        Value::Null => zv.set_null(),
-        Value::Bool(b) => zv.set_bool(b),
-        Value::Number(n) => {
-            if n.is_f64() {
-                zv.set_double(n.as_f64().unwrap());
-            } else {
-                zv.set_long(n.as_i64().unwrap());
-            }
-        }
-        Value::Array(arr) => {
-            let mut ht = ZendHashTable::with_capacity(
-                arr.len().try_into().map_err(|_| "JSON5 array too big")?,
-            );
+impl<'de, const ASSOCIATIVE: bool> Deserialize<'de> for Decoded<ASSOCIATIVE> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer
+            .deserialize_any(ZvalVisitor::<ASSOCIATIVE>)
+            .map(Decoded)
+    }
+}
 
-            for val in arr.into_iter() {
-                ht.push(convert(val, associative))
-                    .map_err(|_| "Array value could not be mapped")?;
-            }
-            zv.set_hashtable(ht);
-        }
-        Value::Object(_o) => {
-            if associative {
-                let mut ht = ZendHashTable::new();
+struct ZvalVisitor<const ASSOCIATIVE: bool>;
 
-                for (key, val) in _o {
-                    ht.insert(key.as_str(), convert(val, associative))
-                        .map_err(|_| "Object value could not be mapped to associative array")?;
-                }
+impl<'de, const ASSOCIATIVE: bool> Visitor<'de> for ZvalVisitor<ASSOCIATIVE> {
+    type Value = Zval;
 
-                zv.set_hashtable(ht);
-            } else {
-                let mut obj = ZendObject::new_stdclass();
+    fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+        formatter.write_str("a JSON5 value")
+    }
 
-                for (key, val) in _o {
-                    let _ = obj.set_property(&key, convert(val, associative));
-                }
+    fn visit_unit<E: Error>(self) -> Result<Zval, E> {
+        Ok(Zval::null())
+    }
 
-                zv.set_object(&mut obj);
-            }
+    fn visit_bool<E: Error>(self, value: bool) -> Result<Zval, E> {
+        let mut zv = Zval::new();
+        zv.set_bool(value);
+
+        Ok(zv)
+    }
+
+    fn visit_i64<E: Error>(self, value: i64) -> Result<Zval, E> {
+        let mut zv = Zval::new();
+        zv.set_long(value);
+
+        Ok(zv)
+    }
+
+    fn visit_u64<E: Error>(self, value: u64) -> Result<Zval, E> {
+        match i64::try_from(value) {
+            Ok(value) => self.visit_i64(value),
+            // Too big for a PHP integer. The parser does the same from 2^64 on.
+            Err(_) => self.visit_f64(value as f64),
         }
     }
 
-    Ok(zv)
+    fn visit_f64<E: Error>(self, value: f64) -> Result<Zval, E> {
+        let mut zv = Zval::new();
+        zv.set_double(value);
+
+        Ok(zv)
+    }
+
+    fn visit_str<E: Error>(self, value: &str) -> Result<Zval, E> {
+        let mut zv = Zval::new();
+        zv.set_string(value, false).map_err(E::custom)?;
+
+        Ok(zv)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Zval, A::Error> {
+        let mut ht = ZendHashTable::new();
+
+        while let Some(Decoded::<ASSOCIATIVE>(value)) = seq.next_element()? {
+            ht.push(value).map_err(A::Error::custom)?;
+        }
+
+        let mut zv = Zval::new();
+        zv.set_hashtable(ht);
+
+        Ok(zv)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Zval, A::Error> {
+        let mut zv = Zval::new();
+
+        if ASSOCIATIVE {
+            let mut ht = ZendHashTable::new();
+
+            while let Some((key, Decoded::<ASSOCIATIVE>(value))) = map.next_entry::<String, _>()? {
+                ht.insert(key.as_str(), value).map_err(A::Error::custom)?;
+            }
+
+            zv.set_hashtable(ht);
+        } else {
+            let mut obj = ZendObject::new_stdclass();
+
+            while let Some((key, Decoded::<ASSOCIATIVE>(value))) = map.next_entry::<String, _>()? {
+                obj.set_property(&key, value).map_err(A::Error::custom)?;
+            }
+
+            zv.set_object(&mut obj);
+        }
+
+        Ok(zv)
+    }
 }
 
 /// Decodes a JSON5 string
@@ -86,9 +135,13 @@ fn convert(json5: Value, associative: bool) -> PhpResult<Zval> {
 #[php_function]
 #[php(name = "json5_decode")]
 pub fn json5_decode(json5: String, associative: Option<WeakBool>) -> PhpResult<Zval> {
-    let json5_val: Value = json5::from_str::<Value>(&json5).map_err(|_| "Syntax error")?;
+    let decoded = if associative.is_some_and(|b| b.0) {
+        json5::from_str::<Decoded<true>>(&json5).map(|decoded| decoded.0)
+    } else {
+        json5::from_str::<Decoded<false>>(&json5).map(|decoded| decoded.0)
+    };
 
-    convert(json5_val, associative.is_some_and(|b| b.0))
+    Ok(decoded.map_err(|_| "Syntax error")?)
 }
 
 #[php_module]

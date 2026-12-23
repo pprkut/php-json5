@@ -1,7 +1,5 @@
 --TEST--
 Test json5_decode() with Infinity and NaN
---XFAIL--
-Infinity and NaN are decoded as NULL (issue 14)
 --FILE--
 <?php
 var_dump(json5_decode('[Infinity, +Infinity, -Infinity, NaN, +NaN, -NaN]'));

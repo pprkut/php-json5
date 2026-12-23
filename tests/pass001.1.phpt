@@ -2,8 +2,6 @@
 JSON (https://www.json.org/JSON_checker/test/pass1.json)
 --INI--
 serialize_precision=-1
---XFAIL--
-Numbers that overflow a float are decoded as NULL (issue 14)
 --FILE--
 <?php
 /* Modified to test unescaped UNICODE as keys and values.
