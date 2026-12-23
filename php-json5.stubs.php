@@ -1,5 +1,8 @@
 <?php
 
+// SPDX-FileCopyrightText: Copyright 2023 Heinz Wiesinger, Amsterdam, The Netherlands
+// SPDX-License-Identifier: MIT
+
 // Stubs for php-json5
 
 namespace {
