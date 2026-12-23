@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright 2026 Heinz Wiesinger, Amsterdam, The Netherlands
+# SPDX-License-Identifier: CC0-1.0
+
+[files]
+extend-exclude = [
+    # PHP's test runner, copied from php-src.
+    "run-tests.php",
+]
