@@ -20,6 +20,7 @@ counterpart to PHP's `json_decode()`.
 
   ```sh
   cargo fmt --check
+  cargo clippy -- -D warnings
   ec
   typos
   reuse lint
