@@ -5,4 +5,6 @@
 extend-exclude = [
     # PHP's test runner, copied from php-src.
     "run-tests.php",
+    # The official JSON5 test suite.
+    "tests/json5-tests/",
 ]
