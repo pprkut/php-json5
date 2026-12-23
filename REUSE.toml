@@ -48,6 +48,7 @@ SPDX-License-Identifier = "MIT"
 path = [
     "tests/json5_big_numbers.phpt",
     "tests/json5_comments.phpt",
+    "tests/json5_depth.phpt",
     "tests/json5_infinity_nan.phpt",
     "tests/json5_invalid_syntax.phpt",
     "tests/json5_keys.phpt",

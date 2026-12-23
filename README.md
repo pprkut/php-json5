@@ -60,3 +60,5 @@ array(6) {
 - `-0` is decoded as a float (`-0.0`) instead of an integer
 - Hexadecimal numbers that don't fit into a 128-bit integer result in an error. Other integers that
   are too big for a PHP integer are converted to a float, like in `json_decode()`.
+- Arrays and objects can't be nested more than 2047 levels deep, however high `$depth` is.
+  `json_decode()` has such a limit as well, but a higher one.
