@@ -28,7 +28,7 @@ foreach ($documents as $document) {
             $expected = json_last_error() === JSON_ERROR_NONE;
             $actual = decode($document, $associative, $depth);
 
-            if ($expected !== ($actual !== 'Exception: Maximum stack depth exceeded')) {
+            if ($expected === str_contains($actual, 'Maximum stack depth exceeded')) {
                 echo "$document with a depth of $depth: $actual\n";
             }
         }
@@ -64,20 +64,20 @@ var_dump(decode('1', false, 2147483648));
 Same limits as json_decode()
 Default
 string(5) "array"
-string(39) "Exception: Maximum stack depth exceeded"
+string(65) "Json5Exception: Maximum stack depth exceeded at line 1 column 512"
 string(6) "object"
-string(39) "Exception: Maximum stack depth exceeded"
+string(66) "Json5Exception: Maximum stack depth exceeded at line 1 column 2556"
 string(5) "array"
-string(39) "Exception: Maximum stack depth exceeded"
+string(66) "Json5Exception: Maximum stack depth exceeded at line 1 column 2556"
 Highest possible depth
 string(5) "array"
-string(39) "Exception: Maximum stack depth exceeded"
+string(66) "Json5Exception: Maximum stack depth exceeded at line 1 column 2048"
 string(6) "object"
-string(39) "Exception: Maximum stack depth exceeded"
+string(67) "Json5Exception: Maximum stack depth exceeded at line 1 column 10236"
 Input that used to crash
-string(39) "Exception: Maximum stack depth exceeded"
-string(39) "Exception: Maximum stack depth exceeded"
-string(39) "Exception: Maximum stack depth exceeded"
+string(65) "Json5Exception: Maximum stack depth exceeded at line 1 column 512"
+string(66) "Json5Exception: Maximum stack depth exceeded at line 1 column 2048"
+string(65) "Json5Exception: Maximum stack depth exceeded at line 1 column 512"
 Invalid depths
 string(71) "ValueError: json5_decode(): Argument #3 ($depth) must be greater than 0"
 string(71) "ValueError: json5_decode(): Argument #3 ($depth) must be greater than 0"

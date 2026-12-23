@@ -7,6 +7,28 @@
 
 namespace {
     /**
+     * Thrown if a document can't be decoded
+     *
+     * The codes are the same as those of JsonException, like JSON_ERROR_SYNTAX.
+     */
+    class Json5Exception extends \JsonException
+    {
+        /**
+         * Returns the line of the document the error is in, starting at 1
+         *
+         * Not to be confused with getLine(), which returns the line of the PHP file.
+         */
+        public function getLineNumber(): ?int {}
+
+        /**
+         * Returns the column the error is in, starting at 1
+         *
+         * Counted in Unicode characters, not in bytes.
+         */
+        public function getColumn(): ?int {}
+    }
+
+    /**
      * Decodes a JSON5 string
      *
      * @param string    $json5       The JSON5 string being decoded.
@@ -14,9 +36,10 @@ namespace {
      * @param int       $depth       Maximum nesting depth of the structure being decoded. The value must be greater than 0,
      *                               and less than or equal to 2147483647. Values above 2048 have no further effect.
      *
-     * @return mixed The value encoded in JSON5 in appropriate PHP type. Values true, false and null (case-insensitive)
-     *               are returned as <b>TRUE</b>, <b>FALSE</b> and <b>NULL</b> respectively. <b>NULL<b> is returned if
-     *               the JSON5 cannot be decoded.
+     * @return mixed The value encoded in JSON5 in appropriate PHP type. Values true, false and null are returned as
+     *               <b>TRUE</b>, <b>FALSE</b> and <b>NULL</b> respectively.
+     *
+     * @throws Json5Exception If the JSON5 cannot be decoded.
      */
     function json5_decode(string $json5, ?bool $associative = null, int $depth = 512): mixed {}
 }

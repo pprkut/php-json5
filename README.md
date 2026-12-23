@@ -55,8 +55,25 @@ array(6) {
 }
 ```
 
+## Errors
+
+If a document can't be decoded, `json5_decode()` throws a `Json5Exception`, which extends PHP's
+`JsonException` and has the same codes. The line and column of the error are part of the message, and
+available with `getLineNumber()` and `getColumn()`:
+
+```php
+try {
+    json5_decode("{\n    a: 1\n    b: 2\n}");
+} catch (Json5Exception $e) {
+    echo $e->getMessage();    // Syntax error: expected comma at line 3 column 5
+    echo $e->getLineNumber(); // 3
+    echo $e->getColumn();     // 5
+}
+```
+
 ## Differences with `json_decode()`
 
+- Errors always throw an exception, as if `JSON_THROW_ON_ERROR` was set
 - `-0` is decoded as a float (`-0.0`) instead of an integer
 - Hexadecimal numbers that don't fit into a 128-bit integer result in an error. Other integers that
   are too big for a PHP integer are converted to a float, like in `json_decode()`.

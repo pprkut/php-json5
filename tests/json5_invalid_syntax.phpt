@@ -20,7 +20,7 @@ $invalid = [
 foreach ($invalid as $json5) {
     try {
         var_dump($json5, json5_decode($json5));
-    } catch (Exception $e) {
+    } catch (Json5Exception $e) {
         // Expected
     }
 }
