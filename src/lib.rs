@@ -2,20 +2,27 @@
 // SPDX-License-Identifier: MIT
 
 #![cfg_attr(windows, feature(abi_vectorcall))]
+
+use ext_php_rs::args::Arg;
+use ext_php_rs::builders::FunctionBuilder;
 use ext_php_rs::class::RegisteredClass;
-use ext_php_rs::convert::{FromZval, IntoZval};
+use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
 use ext_php_rs::ffi::{ext_php_rs_compiler_globals, zend_hash_str_find_ptr_lc};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendClassObject, ZendHashTable, ZendObject, Zval};
-use ext_php_rs::zend::{ce, ClassEntry};
+use ext_php_rs::types::{ZendClassObject, ZendHashTable, ZendLong, ZendObject, Zval};
+use ext_php_rs::zend::{ce, run_handler, ClassEntry, ExecuteData};
 use json5::{ErrorCode, Position};
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use std::cell::Cell;
 use std::convert::Infallible;
+use std::ffi::{c_char, c_int};
 use std::fmt::{self, Formatter};
 use std::marker::PhantomData;
+use std::panic::AssertUnwindSafe;
+use std::str::{self, Utf8Error};
+use std::{ptr, slice};
 
 /// The highest depth that has an effect, however high `$depth` is
 ///
@@ -31,8 +38,22 @@ enum Reason {
     Depth = 1,
     /// `JSON_ERROR_SYNTAX`
     Syntax = 4,
+    /// `JSON_ERROR_UTF8`
+    Utf8 = 5,
     /// `JSON_ERROR_INVALID_PROPERTY_NAME`
     InvalidPropertyName = 9,
+}
+
+impl Reason {
+    /// The same messages that `JsonException` has
+    fn message(self) -> &'static str {
+        match self {
+            Self::Depth => "Maximum stack depth exceeded",
+            Self::Syntax => "Syntax error",
+            Self::Utf8 => "Malformed UTF-8 characters, possibly incorrectly encoded",
+            Self::InvalidPropertyName => "The decoded property name is invalid",
+        }
+    }
 }
 
 /// Whether the error is that the document ends too early
@@ -100,7 +121,7 @@ impl Json5Exception {
 
 impl Json5Exception {
     /// Creates the exception for an error in the document
-    fn from_error(error: &json5::Error, reason: Reason, json5: &str) -> PhpResult<PhpException> {
+    fn from_error(error: &json5::Error, reason: Reason, json5: &str) -> PhpException {
         // For a document that ends too early, `json5` returns the start of the surrounding value or no
         // position at all, depending on where it ends
         let position = error
@@ -108,13 +129,24 @@ impl Json5Exception {
             .filter(|_| !error.code().is_some_and(is_eof))
             .unwrap_or_else(|| Position::from_offset(json5.len(), json5));
         let details = match (reason, error.code()) {
-            (Reason::Depth, _) => "Maximum stack depth exceeded".to_string(),
-            (Reason::InvalidPropertyName, _) => "The decoded property name is invalid".to_string(),
-            (Reason::Syntax, Some(code)) => format!("Syntax error: {code}"),
+            (Reason::Syntax, Some(code)) => format!(": {code}"),
             // Rust's number parsers are the only other source of errors
-            (Reason::Syntax, None) => "Syntax error: invalid number".to_string(),
+            (Reason::Syntax, None) => ": invalid number".to_string(),
+            _ => String::new(),
         };
-        let message = format!("{details} at {position}");
+
+        Self::create(reason, &details, position)
+    }
+
+    /// Creates the exception for a document that isn't valid UTF-8
+    fn from_utf8_error(error: Utf8Error, json5: &[u8]) -> PhpException {
+        let valid = String::from_utf8_lossy(&json5[..error.valid_up_to()]);
+
+        Self::create(Reason::Utf8, "", Position::from_offset(valid.len(), &valid))
+    }
+
+    fn create(reason: Reason, details: &str, position: Position) -> PhpException {
+        let message = format!("{}{details} at {position}", reason.message());
         let code = reason as i32;
 
         let exception = ZendClassObject::new(Self {
@@ -122,23 +154,16 @@ impl Json5Exception {
             column: i64::try_from(position.column + 1).ok(),
         });
         let object = ZendObject::from_class_object(exception);
-        object.try_call_method("__construct", vec![&message, &code])?;
 
-        Ok(PhpException::new(message, code, Self::get_metadata().ce())
-            .with_object(object.into_zval(false)?))
-    }
-}
-
-/// A bool argument that accepts any scalar, like a bool parameter in PHP's weak mode
-pub struct WeakBool(bool);
-
-impl<'a> FromZval<'a> for WeakBool {
-    const TYPE: DataType = DataType::Bool;
-
-    fn from_zval(zval: &'a Zval) -> Option<Self> {
-        let zval = zval.dereference();
-
-        zval.is_scalar().then(|| WeakBool(zval.coerce_to_bool()))
+        match object
+            .try_call_method("__construct", vec![&message, &code])
+            .and_then(|_| object.into_zval(false))
+        {
+            Ok(object) => {
+                PhpException::new(message, code, Self::get_metadata().ce()).with_object(object)
+            }
+            Err(err) => err.into(),
+        }
     }
 }
 
@@ -164,7 +189,7 @@ impl Decoder<'_> {
             None => {
                 self.reason.set(Reason::Depth);
 
-                Err(E::custom("Maximum stack depth exceeded"))
+                Err(E::custom(Reason::Depth.message()))
             }
         }
     }
@@ -302,7 +327,7 @@ impl Visitor<'_> for PropertyName<'_> {
         if name.starts_with('\0') {
             self.reason.set(Reason::InvalidPropertyName);
 
-            return Err(E::custom("The decoded property name is invalid"));
+            return Err(E::custom(Reason::InvalidPropertyName.message()));
         }
 
         Ok(name)
@@ -350,44 +375,126 @@ fn depth_error(expected: &str) -> PhpException {
     )
 }
 
-/// Decodes a JSON5 string
-///
-/// @param string    $json5       The JSON5 string being decoded.
-/// @param bool|null $associative When <b>TRUE</b>, returned objects will be converted into associative arrays.
-/// @param int       $depth       Maximum nesting depth of the structure being decoded. The value must be greater than 0,
-///                               and less than or equal to 2147483647. Values above 2048 have no further effect.
-///
-/// @return mixed The value encoded in JSON5 in appropriate PHP type. Values true, false and null are returned as
-///               <b>TRUE</b>, <b>FALSE</b> and <b>NULL</b> respectively.
-///
-/// @throws Json5Exception If the JSON5 cannot be decoded.
-#[php_function]
-#[php(name = "json5_decode", defaults(depth = 512))]
-pub fn json5_decode(json5: String, associative: Option<WeakBool>, depth: i64) -> PhpResult<Zval> {
-    if depth <= 0 {
+/// How to decode a document
+struct Options {
+    associative: bool,
+    depth: usize,
+}
+
+/// Decodes a document
+fn decode(json5: &str, options: &Options) -> PhpResult<Zval> {
+    let reason = Cell::new(Reason::Syntax);
+    let decoder = Decoder {
+        associative: options.associative,
+        // Like with json_decode(), the innermost value counts as a level, too
+        depth: options.depth - 1,
+        reason: &reason,
+    };
+    parse(json5, decoder).map_err(|err| Json5Exception::from_error(&err, reason.get(), json5))
+}
+
+/// The arguments of `json5_decode()`
+struct Arguments<'a> {
+    json5: &'a [u8],
+    associative: Option<bool>,
+    depth: i64,
+}
+
+impl<'a> Arguments<'a> {
+    /// Returns `None` if PHP has thrown an exception, because the arguments are invalid
+    ///
+    /// Uses PHP's own function instead of the one from ext-php-rs, which only accepts values that
+    /// have the right type already. This way, they are converted like for any other function,
+    /// depending on `strict_types`.
+    fn parse(ex: &'a ExecuteData) -> Option<Self> {
+        extern "C" {
+            fn zend_parse_parameters(num_args: u32, type_spec: *const c_char, ...) -> c_int;
+        }
+
+        let mut json5: *const c_char = ptr::null();
+        let mut json5_len: usize = 0;
+        let mut associative = false;
+        let mut associative_is_null = true;
+        let mut depth: ZendLong = 512;
+
+        // SAFETY: The pointers match the types that the specification asks for: a string and its
+        // length, a nullable bool and an integer. PHP keeps the string alive as long as the
+        // arguments, which belong to the call that `ex` stands for.
+        let json5 = unsafe {
+            let result = zend_parse_parameters(
+                ex.This.u2.num_args,
+                c"s|b!l".as_ptr(),
+                &raw mut json5,
+                &raw mut json5_len,
+                &raw mut associative,
+                &raw mut associative_is_null,
+                &raw mut depth,
+            );
+
+            if result != 0 {
+                return None;
+            }
+
+            slice::from_raw_parts(json5.cast(), json5_len)
+        };
+
+        Some(Self {
+            json5,
+            associative: (!associative_is_null).then_some(associative),
+            depth,
+        })
+    }
+}
+
+/// Does what `json5_decode()` is supposed to do
+fn call(arguments: &Arguments) -> PhpResult<Zval> {
+    if arguments.depth <= 0 {
         return Err(depth_error("greater than 0"));
     }
 
-    if depth > i64::from(i32::MAX) {
+    if arguments.depth > i64::from(i32::MAX) {
         return Err(depth_error("less than or equal to 2147483647"));
     }
 
-    let reason = Cell::new(Reason::Syntax);
-    let decoder = Decoder {
-        associative: associative.is_some_and(|b| b.0),
-        // Like with json_decode(), the innermost value counts as a level, too
-        depth: MAX_DEPTH.min(depth as usize) - 1,
-        reason: &reason,
+    let options = Options {
+        associative: arguments.associative.unwrap_or(false),
+        depth: MAX_DEPTH.min(arguments.depth as usize),
     };
 
-    parse(&json5, decoder).map_err(|err| {
-        Json5Exception::from_error(&err, reason.get(), &json5).unwrap_or_else(|err| err)
-    })
+    match str::from_utf8(arguments.json5) {
+        Ok(json5) => decode(json5, &options),
+        Err(err) => Err(Json5Exception::from_utf8_error(err, arguments.json5)),
+    }
+}
+
+zend_fastcall! {
+    /// The function that PHP calls for `json5_decode()`
+    extern fn json5_decode(ex: &mut ExecuteData, retval: &mut Zval) {
+        run_handler(AssertUnwindSafe(|| {
+            let Some(arguments) = Arguments::parse(ex) else {
+                return;
+            };
+
+            match call(&arguments) {
+                Ok(value) => *retval = value,
+                Err(exception) => exception.throw(),
+            }
+        }));
+    }
 }
 
 #[php_module]
 pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
-    module
-        .class::<Json5Exception>()
-        .function(wrap_function!(json5_decode))
+    module.class::<Json5Exception>().function(
+        FunctionBuilder::new("json5_decode", json5_decode)
+            .arg(Arg::new("json5", DataType::String))
+            .not_required()
+            .arg(
+                Arg::new("associative", DataType::Bool)
+                    .allow_null()
+                    .default("null"),
+            )
+            .arg(Arg::new("depth", DataType::Long).default("512"))
+            .returns(DataType::Mixed, false, false),
+    )
 }
