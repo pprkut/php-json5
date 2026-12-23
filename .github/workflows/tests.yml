@@ -2,6 +2,15 @@ name: CI
 on: [push, pull_request, workflow_dispatch]
 
 jobs:
+  format:
+    runs-on: ubuntu-latest
+    name: Formatting
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check formatting
+        run: cargo fmt --check
+
   build:
     runs-on: ubuntu-latest
     name: PHP ${{ matrix.php-version }}
