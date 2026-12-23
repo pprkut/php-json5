@@ -9,7 +9,7 @@ namespace {
     /**
      * Thrown if a document can't be decoded
      *
-     * The codes are the same as those of JsonException, like JSON_ERROR_SYNTAX.
+     * The code is JSON_ERROR_DEPTH, JSON_ERROR_SYNTAX, JSON_ERROR_UTF8 or JSON_ERROR_INVALID_PROPERTY_NAME.
      */
     class Json5Exception extends \JsonException
     {
