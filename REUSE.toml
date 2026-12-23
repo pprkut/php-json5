@@ -36,8 +36,18 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "PHP-3.01"
 
+# The official JSON5 test suite, copied from https://github.com/json5/json5-tests
+# (commit ceb24d4080137d70833f86c25659c1331b80a387).
+[[annotations]]
+path = "tests/json5-tests/**"
+SPDX-FileCopyrightText = "Copyright (c) 2012-2016 Aseem Kishore, and others"
+SPDX-License-Identifier = "MIT"
+
 # Tests written for php-json5.
 [[annotations]]
-path = "tests/json5_object_keys.phpt"
+path = [
+    "tests/json5_object_keys.phpt",
+    "tests/json5_tests.phpt",
+]
 SPDX-FileCopyrightText = "Copyright 2026 Heinz Wiesinger, Amsterdam, The Netherlands"
 SPDX-License-Identifier = "MIT"
