@@ -6,8 +6,6 @@ serialize_precision=-1
 <?php
 if (PHP_INT_SIZE != 8) die("skip this test is for 64bit platform only");
 ?>
---XFAIL--
-Numbers that overflow a float are decoded as NULL (issue 14)
 --FILE--
 <?php
 /* Modified to test unescaped UNICODE as keys and values.
