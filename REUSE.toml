@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: Copyright 2026 Heinz Wiesinger, Amsterdam, The Netherlands
+# SPDX-License-Identifier: CC0-1.0
+
+version = 1
+
+# Documentation, and generated files.
+[[annotations]]
+path = ["README.md", "Cargo.lock"]
+SPDX-FileCopyrightText = "Copyright 2023 Heinz Wiesinger, Amsterdam, The Netherlands"
+SPDX-License-Identifier = "CC0-1.0"
+
+# PHP's test runner, copied from php-src.
+[[annotations]]
+path = "run-tests.php"
+SPDX-FileCopyrightText = "Copyright (c) The PHP Group"
+SPDX-License-Identifier = "PHP-3.01"
+
+# Tests adapted from the ones for json_decode() in php-src (ext/json/tests).
+# The phpt format has no place for a header.
+[[annotations]]
+path = [
+    "tests/001.phpt",
+    "tests/008.phpt.disabled",
+    "tests/json5_basic_json.phpt",
+    "tests/json5_invalid_input.phpt",
+    "tests/json5_invalid_json.phpt",
+    "tests/pass001.1.phpt.disabled",
+    "tests/pass001.1_64bit.phpt.disabled",
+    "tests/pass001.phpt.disabled",
+    "tests/pass002.phpt",
+    "tests/pass003.phpt",
+]
+SPDX-FileCopyrightText = [
+    "Copyright (c) The PHP Group",
+    "Copyright 2024 Heinz Wiesinger, Amsterdam, The Netherlands",
+]
+SPDX-License-Identifier = "PHP-3.01"
+
+# Tests written for php-json5.
+[[annotations]]
+path = "tests/json5_object_keys.phpt"
+SPDX-FileCopyrightText = "Copyright 2026 Heinz Wiesinger, Amsterdam, The Netherlands"
+SPDX-License-Identifier = "MIT"
