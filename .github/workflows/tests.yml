@@ -77,3 +77,43 @@ jobs:
 
       - name: Tests
         run: ./run-tests.php -n tests -d extension=./target/release/libphp_json5.so -m -q --show-diff
+
+  # The oldest and the newest PHP version only, for pull requests and master.
+  # macOS has a workflow of its own.
+  windows:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/master'
+    runs-on: windows-latest
+    name: PHP ${{ matrix.php-version }} on Windows
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.2', '8.6']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # PHP uses the vectorcall calling convention on Windows, which is only
+      # available in nightly Rust.
+      - name: Select nightly Rust
+        run: |
+          rustup toolchain install nightly --profile minimal --no-self-update
+          rustup default nightly
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: php-${{ matrix.php-version }}
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+
+      - name: Build
+        run: cargo build --release --verbose
+
+      - name: Tests
+        run: php run-tests.php -n tests -d extension=./target/release/php_json5.dll -q --show-diff

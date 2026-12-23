@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: Copyright 2026 Heinz Wiesinger, Amsterdam, The Netherlands
+# SPDX-License-Identifier: CC0-1.0
+
+name: macOS
+
+# In a workflow of its own, since GitHub cancels jobs that don't get one of the
+# scarce macOS runners in time. In the CI workflow that would fail the whole
+# run, even with continue-on-error.
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+# A new push to a pull request cancels the run for the one before; on master
+# every commit is checked to the end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  # The oldest and the newest PHP version only.
+  build:
+    runs-on: macos-latest
+    name: PHP ${{ matrix.php-version }} on macOS
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.2', '8.6']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: php-${{ matrix.php-version }}
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+
+      - name: Build
+        run: cargo build --release --verbose
+
+      - name: Tests
+        run: ./run-tests.php -n tests -d extension=./target/release/libphp_json5.dylib -q --show-diff
