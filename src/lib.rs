@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #![cfg_attr(windows, feature(abi_vectorcall))]
+use ext_php_rs::convert::FromZval;
+use ext_php_rs::exception::PhpResult;
+use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
-use ext_php_rs::exception::PhpResult;
-use ext_php_rs::convert::FromZval;
-use ext_php_rs::flags::DataType;
 use json5;
 use serde_json::Value;
 
@@ -23,31 +23,31 @@ impl<'a> FromZval<'a> for WeakBool {
     }
 }
 
-fn convert(json5: Value, associative: bool) -> PhpResult<Zval>
-{
+fn convert(json5: Value, associative: bool) -> PhpResult<Zval> {
     let mut zv = Zval::new();
 
     match json5 {
         Value::String(s) => {
-            zv.set_string(&s, false).map_err(|_| "String value could not be mapped")?;
-        },
+            zv.set_string(&s, false)
+                .map_err(|_| "String value could not be mapped")?;
+        }
         Value::Null => zv.set_null(),
         Value::Bool(b) => zv.set_bool(b),
         Value::Number(n) => {
             if n.is_f64() {
                 zv.set_double(n.as_f64().unwrap());
-            }
-            else {
+            } else {
                 zv.set_long(n.as_i64().unwrap());
             }
-        },
+        }
         Value::Array(arr) => {
             let mut ht = ZendHashTable::with_capacity(
                 arr.len().try_into().map_err(|_| "JSON5 array too big")?,
             );
 
             for val in arr.into_iter() {
-                ht.push(convert(val, associative)).map_err(|_| "Array value could not be mapped")?;
+                ht.push(convert(val, associative))
+                    .map_err(|_| "Array value could not be mapped")?;
             }
             zv.set_hashtable(ht);
         }
@@ -56,12 +56,12 @@ fn convert(json5: Value, associative: bool) -> PhpResult<Zval>
                 let mut ht = ZendHashTable::new();
 
                 for (key, val) in _o {
-                    ht.insert(key.as_str(), convert(val, associative)).map_err(|_| "Object value could not be mapped to associative array")?;
+                    ht.insert(key.as_str(), convert(val, associative))
+                        .map_err(|_| "Object value could not be mapped to associative array")?;
                 }
 
                 zv.set_hashtable(ht);
-            }
-            else {
+            } else {
                 let mut obj = ZendObject::new_stdclass();
 
                 for (key, val) in _o {
