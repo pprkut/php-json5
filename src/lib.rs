@@ -31,6 +31,8 @@ enum Reason {
     Depth = 1,
     /// `JSON_ERROR_SYNTAX`
     Syntax = 4,
+    /// `JSON_ERROR_INVALID_PROPERTY_NAME`
+    InvalidPropertyName = 9,
 }
 
 /// Whether the error is that the document ends too early
@@ -107,6 +109,7 @@ impl Json5Exception {
             .unwrap_or_else(|| Position::from_offset(json5.len(), json5));
         let details = match (reason, error.code()) {
             (Reason::Depth, _) => "Maximum stack depth exceeded".to_string(),
+            (Reason::InvalidPropertyName, _) => "The decoded property name is invalid".to_string(),
             (Reason::Syntax, Some(code)) => format!("Syntax error: {code}"),
             // Rust's number parsers are the only other source of errors
             (Reason::Syntax, None) => "Syntax error: invalid number".to_string(),
@@ -251,7 +254,11 @@ impl<'de> Visitor<'de> for Decoder<'_> {
         } else {
             let mut obj = ZendObject::new_stdclass();
 
-            while let Some((key, value)) = map.next_entry_seed(PhantomData::<String>, nested)? {
+            let name = PropertyName {
+                reason: self.reason,
+            };
+
+            while let Some((key, value)) = map.next_entry_seed(name, nested)? {
                 obj.set_property(&key, value).map_err(A::Error::custom)?;
             }
 
@@ -259,6 +266,46 @@ impl<'de> Visitor<'de> for Decoder<'_> {
         }
 
         Ok(zv)
+    }
+}
+
+/// Decodes an object key to the name of a property
+///
+/// PHP doesn't allow names that start with a null byte, as it uses them for private and protected
+/// properties.
+#[derive(Clone, Copy)]
+struct PropertyName<'a> {
+    /// Set if the name is invalid
+    reason: &'a Cell<Reason>,
+}
+
+impl<'de> DeserializeSeed<'de> for PropertyName<'_> {
+    type Value = String;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<String, D::Error> {
+        deserializer.deserialize_string(self)
+    }
+}
+
+impl Visitor<'_> for PropertyName<'_> {
+    type Value = String;
+
+    fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+        formatter.write_str("a property name")
+    }
+
+    fn visit_str<E: Error>(self, name: &str) -> Result<String, E> {
+        self.visit_string(name.to_owned())
+    }
+
+    fn visit_string<E: Error>(self, name: String) -> Result<String, E> {
+        if name.starts_with('\0') {
+            self.reason.set(Reason::InvalidPropertyName);
+
+            return Err(E::custom("The decoded property name is invalid"));
+        }
+
+        Ok(name)
     }
 }
 
