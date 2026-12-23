@@ -42,6 +42,9 @@ test('{a: 1, "\0b": 2}');
 test('{"\0": 1');
 var_dump(json5_decode('{"\0b": 2}', true) === ["\0b" => 2]);
 
+echo "Invalid UTF-8\n";
+test("[\n'\u{E4}\xFF']");
+
 echo "Class\n";
 
 function throw_exception(): void {
@@ -68,6 +71,12 @@ try {
     json5_decode('{"\0": 1}');
 } catch (JsonException $e) {
     var_dump($e->getCode() === JSON_ERROR_INVALID_PROPERTY_NAME);
+}
+
+try {
+    json5_decode("\xFF");
+} catch (JsonException $e) {
+    var_dump($e->getCode() === JSON_ERROR_UTF8);
 }
 
 echo "Created in PHP\n";
@@ -116,6 +125,9 @@ bool(true)
 string(55) "The decoded property name is invalid at line 1 column 2"
 bool(true)
 bool(true)
+Invalid UTF-8
+string(75) "Malformed UTF-8 characters, possibly incorrectly encoded at line 2 column 3"
+bool(true)
 Class
 string(14) "Json5Exception"
 bool(true)
@@ -127,6 +139,7 @@ array(2) {
   [1]=>
   string(15) "throw_exception"
 }
+bool(true)
 bool(true)
 bool(true)
 Created in PHP
