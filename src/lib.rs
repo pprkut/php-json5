@@ -7,8 +7,20 @@ use ext_php_rs::exception::PhpResult;
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
-use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use ext_php_rs::zend::ce;
+use json5::ErrorCode;
+use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use std::cell::Cell;
+use std::convert::Infallible;
 use std::fmt::{self, Formatter};
+use std::marker::PhantomData;
+
+/// The highest depth that has an effect, however high `$depth` is
+///
+/// Parsing is recursive, so without a limit, deeply nested documents overflow the stack. In a release
+/// build, this many levels fit into the 2 MB that a PHP fiber has by default. `json_decode()` has
+/// such a limit as well: it depends on the document, but starts at about 2500 levels.
+const MAX_DEPTH: usize = 2048;
 
 /// A bool argument that accepts any scalar, like a bool parameter in PHP's weak mode
 pub struct WeakBool(bool);
@@ -23,23 +35,43 @@ impl<'a> FromZval<'a> for WeakBool {
     }
 }
 
-/// The PHP value for a JSON5 value, with objects as associative arrays if `ASSOCIATIVE` is set
+/// Builds the PHP value for a JSON5 value
 ///
 /// It's built directly while parsing. `serde_json::Value` can't represent all JSON5 values, like
 /// `Infinity` and `NaN`.
-struct Decoded<const ASSOCIATIVE: bool>(Zval);
+#[derive(Clone, Copy)]
+struct Decoder<'a> {
+    /// Decode objects as associative arrays
+    associative: bool,
+    /// How many more levels of arrays and objects are allowed
+    depth: usize,
+    /// Set if the document has more levels than that
+    depth_exceeded: &'a Cell<bool>,
+}
 
-impl<'de, const ASSOCIATIVE: bool> Deserialize<'de> for Decoded<ASSOCIATIVE> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer
-            .deserialize_any(ZvalVisitor::<ASSOCIATIVE>)
-            .map(Decoded)
+impl Decoder<'_> {
+    /// Returns the decoder for the values in an array or object
+    fn nested<E: Error>(self) -> Result<Self, E> {
+        match self.depth.checked_sub(1) {
+            Some(depth) => Ok(Self { depth, ..self }),
+            None => {
+                self.depth_exceeded.set(true);
+
+                Err(E::custom("Maximum stack depth exceeded"))
+            }
+        }
     }
 }
 
-struct ZvalVisitor<const ASSOCIATIVE: bool>;
+impl<'de> DeserializeSeed<'de> for Decoder<'_> {
+    type Value = Zval;
 
-impl<'de, const ASSOCIATIVE: bool> Visitor<'de> for ZvalVisitor<ASSOCIATIVE> {
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Zval, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Decoder<'_> {
     type Value = Zval;
 
     fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
@@ -87,9 +119,10 @@ impl<'de, const ASSOCIATIVE: bool> Visitor<'de> for ZvalVisitor<ASSOCIATIVE> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Zval, A::Error> {
+        let nested = self.nested()?;
         let mut ht = ZendHashTable::new();
 
-        while let Some(Decoded::<ASSOCIATIVE>(value)) = seq.next_element()? {
+        while let Some(value) = seq.next_element_seed(nested)? {
             ht.push(value).map_err(A::Error::custom)?;
         }
 
@@ -100,12 +133,13 @@ impl<'de, const ASSOCIATIVE: bool> Visitor<'de> for ZvalVisitor<ASSOCIATIVE> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Zval, A::Error> {
+        let nested = self.nested()?;
         let mut zv = Zval::new();
 
-        if ASSOCIATIVE {
+        if self.associative {
             let mut ht = ZendHashTable::new();
 
-            while let Some((key, Decoded::<ASSOCIATIVE>(value))) = map.next_entry::<String, _>()? {
+            while let Some((key, value)) = map.next_entry_seed(PhantomData::<String>, nested)? {
                 ht.insert(key.as_str(), value).map_err(A::Error::custom)?;
             }
 
@@ -113,7 +147,7 @@ impl<'de, const ASSOCIATIVE: bool> Visitor<'de> for ZvalVisitor<ASSOCIATIVE> {
         } else {
             let mut obj = ZendObject::new_stdclass();
 
-            while let Some((key, Decoded::<ASSOCIATIVE>(value))) = map.next_entry::<String, _>()? {
+            while let Some((key, value)) = map.next_entry_seed(PhantomData::<String>, nested)? {
                 obj.set_property(&key, value).map_err(A::Error::custom)?;
             }
 
@@ -124,24 +158,78 @@ impl<'de, const ASSOCIATIVE: bool> Visitor<'de> for ZvalVisitor<ASSOCIATIVE> {
     }
 }
 
+/// Accepts no value at all, to check that nothing follows the document
+struct NoValue;
+
+impl Visitor<'_> for NoValue {
+    type Value = Infallible;
+
+    fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+        formatter.write_str("the end of the document")
+    }
+}
+
+/// Parses a JSON5 document
+///
+/// Does the same as `json5::from_str()`, which can't pass any options to the values.
+fn parse(json5: &str, decoder: Decoder) -> Result<Zval, json5::Error> {
+    let mut deserializer = json5::Deserializer::from_str(json5);
+    let value = decoder.deserialize(&mut deserializer)?;
+
+    // Fails either way, but with this code only if there's nothing left to parse
+    let Err(err) = deserializer.deserialize_any(NoValue);
+
+    match err.code() {
+        Some(ErrorCode::EofParsingValue) => Ok(value),
+        _ => Err(err),
+    }
+}
+
+/// The exception for a `$depth` that's out of range
+fn depth_error(expected: &str) -> PhpException {
+    PhpException::new(
+        format!("json5_decode(): Argument #3 ($depth) must be {expected}"),
+        0,
+        ce::value_error(),
+    )
+}
+
 /// Decodes a JSON5 string
 ///
 /// @param string    $json5       The JSON5 string being decoded.
 /// @param bool|null $associative When <b>TRUE</b>, returned objects will be converted into associative arrays.
+/// @param int       $depth       Maximum nesting depth of the structure being decoded. The value must be greater than 0,
+///                               and less than or equal to 2147483647. Values above 2048 have no further effect.
 ///
 /// @return mixed The value encoded in JSON5 in appropriate PHP type. Values true, false and null (case-insensitive)
 ///               are returned as <b>TRUE</b>, <b>FALSE</b> and <b>NULL</b> respectively. <b>NULL<b> is returned if
 ///               the JSON5 cannot be decoded.
 #[php_function]
-#[php(name = "json5_decode")]
-pub fn json5_decode(json5: String, associative: Option<WeakBool>) -> PhpResult<Zval> {
-    let decoded = if associative.is_some_and(|b| b.0) {
-        json5::from_str::<Decoded<true>>(&json5).map(|decoded| decoded.0)
-    } else {
-        json5::from_str::<Decoded<false>>(&json5).map(|decoded| decoded.0)
+#[php(name = "json5_decode", defaults(depth = 512))]
+pub fn json5_decode(json5: String, associative: Option<WeakBool>, depth: i64) -> PhpResult<Zval> {
+    if depth <= 0 {
+        return Err(depth_error("greater than 0"));
+    }
+
+    if depth > i64::from(i32::MAX) {
+        return Err(depth_error("less than or equal to 2147483647"));
+    }
+
+    let depth_exceeded = Cell::new(false);
+    let decoder = Decoder {
+        associative: associative.is_some_and(|b| b.0),
+        // Like with json_decode(), the innermost value counts as a level, too
+        depth: MAX_DEPTH.min(depth as usize) - 1,
+        depth_exceeded: &depth_exceeded,
     };
 
-    Ok(decoded.map_err(|_| "Syntax error")?)
+    parse(&json5, decoder).map_err(|_| {
+        if depth_exceeded.get() {
+            "Maximum stack depth exceeded".into()
+        } else {
+            "Syntax error".into()
+        }
+    })
 }
 
 #[php_module]

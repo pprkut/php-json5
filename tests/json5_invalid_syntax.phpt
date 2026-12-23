@@ -14,7 +14,7 @@ $invalid = [
     // Numbers and literals
     '- 1', '++1', '0x1.5', '1_000', 'infinity', 'nan', 'TRUE', 'Null', 'undefined',
     // More than one value
-    '1 2',
+    '1 2', '1 null', '1 nul', '1 "', '1 [', '[] ]', '{} {', '1 /*',
 ];
 
 foreach ($invalid as $json5) {
