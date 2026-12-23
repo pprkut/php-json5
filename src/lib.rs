@@ -7,7 +7,6 @@ use ext_php_rs::exception::PhpResult;
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
-use json5;
 use serde_json::Value;
 
 /// A bool argument that accepts any scalar, like a bool parameter in PHP's weak mode
@@ -73,7 +72,7 @@ fn convert(json5: Value, associative: bool) -> PhpResult<Zval> {
         }
     }
 
-    return Ok(zv);
+    Ok(zv)
 }
 
 /// Decodes a JSON5 string
@@ -89,7 +88,7 @@ fn convert(json5: Value, associative: bool) -> PhpResult<Zval> {
 pub fn json5_decode(json5: String, associative: Option<WeakBool>) -> PhpResult<Zval> {
     let json5_val: Value = json5::from_str::<Value>(&json5).map_err(|_| "Syntax error")?;
 
-    return convert(json5_val, associative.map_or(false, |b| b.0));
+    convert(json5_val, associative.is_some_and(|b| b.0))
 }
 
 #[php_module]
