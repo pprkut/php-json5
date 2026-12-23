@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: Copyright 2026 Heinz Wiesinger, Amsterdam, The Netherlands
+# SPDX-License-Identifier: CC0-1.0
+
+# Line ends can be part of the input or the expected output.
+tests/** -text
