@@ -3,6 +3,9 @@
 
 #![cfg_attr(windows, feature(abi_vectorcall))]
 
+mod document;
+
+use document::{quote_big_integers, remove_from_strings, substitute_invalid_utf8};
 use ext_php_rs::args::Arg;
 use ext_php_rs::builders::FunctionBuilder;
 use ext_php_rs::class::RegisteredClass;
@@ -30,6 +33,12 @@ use std::{ptr, slice};
 /// build, this many levels fit into the 2 MB that a PHP fiber has by default. `json_decode()` has
 /// such a limit as well: it depends on the document, but starts at about 2500 levels.
 const MAX_DEPTH: usize = 2048;
+
+// The flags of `json_decode()` that make sense for JSON5
+const JSON_OBJECT_AS_ARRAY: i64 = 1 << 0;
+const JSON_BIGINT_AS_STRING: i64 = 1 << 1;
+const JSON_INVALID_UTF8_IGNORE: i64 = 1 << 20;
+const JSON_INVALID_UTF8_SUBSTITUTE: i64 = 1 << 21;
 
 /// Why a document can't be decoded, with the codes that `JsonException` uses for it
 #[derive(Clone, Copy, PartialEq)]
@@ -179,6 +188,8 @@ struct Decoder<'a> {
     depth: usize,
     /// Set if decoding fails for another reason than a syntax error
     reason: &'a Cell<Reason>,
+    /// Set if the document has integers that are too big for PHP
+    has_big_integers: &'a Cell<bool>,
 }
 
 impl Decoder<'_> {
@@ -237,6 +248,11 @@ impl<'de> Visitor<'de> for Decoder<'_> {
     }
 
     fn visit_f64<E: Error>(self, value: f64) -> Result<Zval, E> {
+        // Might as well be a float, but then there's just nothing to do
+        if value.abs() >= i64::MAX as f64 {
+            self.has_big_integers.set(true);
+        }
+
         let mut zv = Zval::new();
         zv.set_double(value);
 
@@ -379,18 +395,31 @@ fn depth_error(expected: &str) -> PhpException {
 struct Options {
     associative: bool,
     depth: usize,
+    big_integers_as_strings: bool,
 }
 
 /// Decodes a document
 fn decode(json5: &str, options: &Options) -> PhpResult<Zval> {
     let reason = Cell::new(Reason::Syntax);
+    let has_big_integers = Cell::new(false);
     let decoder = Decoder {
         associative: options.associative,
         // Like with json_decode(), the innermost value counts as a level, too
         depth: options.depth - 1,
         reason: &reason,
+        has_big_integers: &has_big_integers,
     };
-    parse(json5, decoder).map_err(|err| Json5Exception::from_error(&err, reason.get(), json5))
+    let from_error = |err| Json5Exception::from_error(&err, reason.get(), json5);
+
+    let value = parse(json5, decoder).map_err(from_error)?;
+
+    // The parser doesn't provide the original number, so replace it in the document. That's only
+    // possible with a valid one, so there can't be any errors that aren't in the original document.
+    if options.big_integers_as_strings && has_big_integers.get() {
+        return parse(&quote_big_integers(json5), decoder).map_err(from_error);
+    }
+
+    Ok(value)
 }
 
 /// The arguments of `json5_decode()`
@@ -398,6 +427,7 @@ struct Arguments<'a> {
     json5: &'a [u8],
     associative: Option<bool>,
     depth: i64,
+    flags: i64,
 }
 
 impl<'a> Arguments<'a> {
@@ -416,19 +446,21 @@ impl<'a> Arguments<'a> {
         let mut associative = false;
         let mut associative_is_null = true;
         let mut depth: ZendLong = 512;
+        let mut flags: ZendLong = 0;
 
         // SAFETY: The pointers match the types that the specification asks for: a string and its
-        // length, a nullable bool and an integer. PHP keeps the string alive as long as the
+        // length, a nullable bool and two integers. PHP keeps the string alive as long as the
         // arguments, which belong to the call that `ex` stands for.
         let json5 = unsafe {
             let result = zend_parse_parameters(
                 ex.This.u2.num_args,
-                c"s|b!l".as_ptr(),
+                c"s|b!ll".as_ptr(),
                 &raw mut json5,
                 &raw mut json5_len,
                 &raw mut associative,
                 &raw mut associative_is_null,
                 &raw mut depth,
+                &raw mut flags,
             );
 
             if result != 0 {
@@ -442,6 +474,7 @@ impl<'a> Arguments<'a> {
             json5,
             associative: (!associative_is_null).then_some(associative),
             depth,
+            flags,
         })
     }
 }
@@ -457,14 +490,33 @@ fn call(arguments: &Arguments) -> PhpResult<Zval> {
     }
 
     let options = Options {
-        associative: arguments.associative.unwrap_or(false),
+        // Like with json_decode(), the parameter takes precedence over the flag
+        associative: arguments
+            .associative
+            .unwrap_or(arguments.flags & JSON_OBJECT_AS_ARRAY != 0),
         depth: MAX_DEPTH.min(arguments.depth as usize),
+        big_integers_as_strings: arguments.flags & JSON_BIGINT_AS_STRING != 0,
     };
 
-    match str::from_utf8(arguments.json5) {
-        Ok(json5) => decode(json5, &options),
-        Err(err) => Err(Json5Exception::from_utf8_error(err, arguments.json5)),
+    let err = match str::from_utf8(arguments.json5) {
+        Ok(json5) => return decode(json5, &options),
+        Err(err) => err,
+    };
+
+    if arguments.flags & (JSON_INVALID_UTF8_IGNORE | JSON_INVALID_UTF8_SUBSTITUTE) == 0 {
+        return Err(Json5Exception::from_utf8_error(err, arguments.json5));
     }
+
+    let (json5, invalid) = substitute_invalid_utf8(arguments.json5);
+    let value = decode(&json5, &options)?;
+
+    if arguments.flags & JSON_INVALID_UTF8_SUBSTITUTE != 0 {
+        return Ok(value);
+    }
+
+    // Now that the document is known to be valid, the characters can be removed. Outside of strings,
+    // they can only be in comments.
+    decode(&remove_from_strings(&json5, &invalid), &options)
 }
 
 zend_fastcall! {
@@ -495,6 +547,7 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
                     .default("null"),
             )
             .arg(Arg::new("depth", DataType::Long).default("512"))
+            .arg(Arg::new("flags", DataType::Long).default("0"))
             .returns(DataType::Mixed, false, false),
     )
 }

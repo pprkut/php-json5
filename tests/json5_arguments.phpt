@@ -45,8 +45,10 @@ $calls = [
     // $depth
     ['[]', null, '5'], ['[]', null, 5.0], ['[]', null, 5.5], ['[]', null, '5.5'], ['[]', null, 1e30],
     ['[]', null, '5a'], ['[]', null, 'a'], ['[]', null, null], ['[]', null, []],
+    // $flags
+    ['{}', null, 512, '1'], ['{}', null, 512, 1.0], ['{}', null, 512, null], ['{}', null, 512, 'a'],
     // Number of arguments
-    [],
+    [], ['1', null, 512, 0, 0],
 ];
 
 foreach ($calls as $arguments) {

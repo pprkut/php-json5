@@ -55,6 +55,18 @@ array(6) {
 }
 ```
 
+## Flags
+
+`json5_decode()` has the same parameters as `json_decode()` and supports these flags:
+
+- `JSON_OBJECT_AS_ARRAY` decodes objects as associative arrays, unless `$associative` is set
+- `JSON_BIGINT_AS_STRING` decodes integers that are too big for a PHP integer as strings instead of
+  floats. For hexadecimal numbers, the string has the decimal number.
+- `JSON_INVALID_UTF8_IGNORE` and `JSON_INVALID_UTF8_SUBSTITUTE` ignore invalid UTF-8 characters in
+  strings and comments, or replace them with U+FFFD
+
+Other flags have no effect.
+
 ## Errors
 
 If a document can't be decoded, `json5_decode()` throws a `Json5Exception`, which extends PHP's
@@ -73,9 +85,10 @@ try {
 
 ## Differences with `json_decode()`
 
-- Errors always throw an exception, as if `JSON_THROW_ON_ERROR` was set
+- Errors always throw an exception, whether `JSON_THROW_ON_ERROR` is set or not
 - `-0` is decoded as a float (`-0.0`) instead of an integer
 - Hexadecimal numbers that don't fit into a 128-bit integer result in an error. Other integers that
-  are too big for a PHP integer are converted to a float, like in `json_decode()`.
+  are too big for a PHP integer are converted to a float, or a string with
+  `JSON_BIGINT_AS_STRING`, like in `json_decode()`.
 - Arrays and objects can't be nested more than 2047 levels deep, however high `$depth` is.
   `json_decode()` has such a limit as well, but a higher one.

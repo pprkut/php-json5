@@ -32,14 +32,17 @@ namespace {
      * Decodes a JSON5 string
      *
      * @param string    $json5       The JSON5 string being decoded.
-     * @param bool|null $associative When <b>TRUE</b>, returned objects will be converted into associative arrays.
+     * @param bool|null $associative When <b>TRUE</b>, returned objects will be converted into associative arrays. When
+     *                               <b>NULL</b>, that depends on whether JSON_OBJECT_AS_ARRAY is set in the flags.
      * @param int       $depth       Maximum nesting depth of the structure being decoded. The value must be greater than 0,
      *                               and less than or equal to 2147483647. Values above 2048 have no further effect.
+     * @param int       $flags       Bitmask of JSON_OBJECT_AS_ARRAY, JSON_BIGINT_AS_STRING, JSON_INVALID_UTF8_IGNORE and
+     *                               JSON_INVALID_UTF8_SUBSTITUTE. Other flags have no effect.
      *
      * @return mixed The value encoded in JSON5 in appropriate PHP type. Values true, false and null are returned as
      *               <b>TRUE</b>, <b>FALSE</b> and <b>NULL</b> respectively.
      *
      * @throws Json5Exception If the JSON5 cannot be decoded.
      */
-    function json5_decode(string $json5, ?bool $associative = null, int $depth = 512): mixed {}
+    function json5_decode(string $json5, ?bool $associative = null, int $depth = 512, int $flags = 0): mixed {}
 }
