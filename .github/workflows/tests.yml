@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: CC0-1.0
 
 name: CI
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+  workflow_dispatch:
 
 permissions: {}
 
@@ -78,10 +82,8 @@ jobs:
       - name: Tests
         run: ./run-tests.php -n tests -d extension=./target/release/libphp_json5.so -m -q --show-diff
 
-  # The oldest and the newest PHP version only, for pull requests and master.
-  # macOS has a workflow of its own.
+  # The oldest and the newest PHP version only. macOS has a workflow of its own.
   windows:
-    if: github.event_name != 'push' || github.ref == 'refs/heads/master'
     runs-on: windows-latest
     name: PHP ${{ matrix.php-version }} on Windows
     permissions:
