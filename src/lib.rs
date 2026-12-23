@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 #![cfg_attr(windows, feature(abi_vectorcall))]
-use ext_php_rs::convert::FromZval;
+use ext_php_rs::class::RegisteredClass;
+use ext_php_rs::convert::{FromZval, IntoZval};
 use ext_php_rs::exception::PhpResult;
+use ext_php_rs::ffi::{ext_php_rs_compiler_globals, zend_hash_str_find_ptr_lc};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
-use ext_php_rs::types::{ZendHashTable, ZendObject, Zval};
-use ext_php_rs::zend::ce;
-use json5::ErrorCode;
+use ext_php_rs::types::{ZendClassObject, ZendHashTable, ZendObject, Zval};
+use ext_php_rs::zend::{ce, ClassEntry};
+use json5::{ErrorCode, Position};
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use std::cell::Cell;
 use std::convert::Infallible;
@@ -21,6 +23,108 @@ use std::marker::PhantomData;
 /// build, this many levels fit into the 2 MB that a PHP fiber has by default. `json_decode()` has
 /// such a limit as well: it depends on the document, but starts at about 2500 levels.
 const MAX_DEPTH: usize = 2048;
+
+/// Why a document can't be decoded, with the codes that `JsonException` uses for it
+#[derive(Clone, Copy, PartialEq)]
+enum Reason {
+    /// `JSON_ERROR_DEPTH`
+    Depth = 1,
+    /// `JSON_ERROR_SYNTAX`
+    Syntax = 4,
+}
+
+/// Whether the error is that the document ends too early
+fn is_eof(code: ErrorCode) -> bool {
+    matches!(
+        code,
+        ErrorCode::EofParsingArray
+            | ErrorCode::EofParsingBool
+            | ErrorCode::EofParsingComment
+            | ErrorCode::EofParsingEscapeSequence
+            | ErrorCode::EofParsingIdentifier
+            | ErrorCode::EofParsingNull
+            | ErrorCode::EofParsingNumber
+            | ErrorCode::EofParsingObject
+            | ErrorCode::EofParsingString
+            | ErrorCode::EofParsingValue
+    )
+}
+
+/// Returns the class entry of `JsonException`
+fn json_exception() -> &'static ClassEntry {
+    let name = "JsonException";
+
+    // `ClassEntry::try_find()` only works during a request, but classes are registered before.
+    // SAFETY: The class table exists as soon as PHP loads extensions, and the json extension is
+    // built into PHP, so its classes are never freed before ours.
+    unsafe {
+        let class_table = (*ext_php_rs_compiler_globals()).class_table;
+
+        zend_hash_str_find_ptr_lc(class_table, name.as_ptr().cast(), name.len())
+            .cast::<ClassEntry>()
+            .as_ref()
+    }
+    .expect("JsonException should be registered before this extension")
+}
+
+/// Thrown if a document can't be decoded
+///
+/// The codes are the same as those of `JsonException`, like `JSON_ERROR_SYNTAX`.
+#[php_class]
+#[php(extends(ce = json_exception, stub = "\\JsonException"))]
+#[php(no_constructor)]
+#[derive(Default)]
+pub struct Json5Exception {
+    line_number: Option<i64>,
+    column: Option<i64>,
+}
+
+#[php_impl]
+impl Json5Exception {
+    /// Returns the line of the document the error is in, starting at 1
+    ///
+    /// Not to be confused with `getLine()`, which returns the line of the PHP file.
+    pub fn get_line_number(&self) -> Option<i64> {
+        self.line_number
+    }
+
+    /// Returns the column the error is in, starting at 1
+    ///
+    /// Counted in Unicode characters, not in bytes.
+    pub fn get_column(&self) -> Option<i64> {
+        self.column
+    }
+}
+
+impl Json5Exception {
+    /// Creates the exception for an error in the document
+    fn from_error(error: &json5::Error, reason: Reason, json5: &str) -> PhpResult<PhpException> {
+        // For a document that ends too early, `json5` returns the start of the surrounding value or no
+        // position at all, depending on where it ends
+        let position = error
+            .position()
+            .filter(|_| !error.code().is_some_and(is_eof))
+            .unwrap_or_else(|| Position::from_offset(json5.len(), json5));
+        let details = match (reason, error.code()) {
+            (Reason::Depth, _) => "Maximum stack depth exceeded".to_string(),
+            (Reason::Syntax, Some(code)) => format!("Syntax error: {code}"),
+            // Rust's number parsers are the only other source of errors
+            (Reason::Syntax, None) => "Syntax error: invalid number".to_string(),
+        };
+        let message = format!("{details} at {position}");
+        let code = reason as i32;
+
+        let exception = ZendClassObject::new(Self {
+            line_number: i64::try_from(position.line + 1).ok(),
+            column: i64::try_from(position.column + 1).ok(),
+        });
+        let object = ZendObject::from_class_object(exception);
+        object.try_call_method("__construct", vec![&message, &code])?;
+
+        Ok(PhpException::new(message, code, Self::get_metadata().ce())
+            .with_object(object.into_zval(false)?))
+    }
+}
 
 /// A bool argument that accepts any scalar, like a bool parameter in PHP's weak mode
 pub struct WeakBool(bool);
@@ -45,8 +149,8 @@ struct Decoder<'a> {
     associative: bool,
     /// How many more levels of arrays and objects are allowed
     depth: usize,
-    /// Set if the document has more levels than that
-    depth_exceeded: &'a Cell<bool>,
+    /// Set if decoding fails for another reason than a syntax error
+    reason: &'a Cell<Reason>,
 }
 
 impl Decoder<'_> {
@@ -55,7 +159,7 @@ impl Decoder<'_> {
         match self.depth.checked_sub(1) {
             Some(depth) => Ok(Self { depth, ..self }),
             None => {
-                self.depth_exceeded.set(true);
+                self.reason.set(Reason::Depth);
 
                 Err(E::custom("Maximum stack depth exceeded"))
             }
@@ -179,8 +283,13 @@ fn parse(json5: &str, decoder: Decoder) -> Result<Zval, json5::Error> {
     // Fails either way, but with this code only if there's nothing left to parse
     let Err(err) = deserializer.deserialize_any(NoValue);
 
-    match err.code() {
-        Some(ErrorCode::EofParsingValue) => Ok(value),
+    match (err.code(), err.position()) {
+        (Some(ErrorCode::EofParsingValue), _) => Ok(value),
+        // Another value, or something that can't be one
+        (None | Some(ErrorCode::ExpectedValue), Some(position)) => Err(json5::Error::new_at(
+            position,
+            ErrorCode::TrailingCharacters,
+        )),
         _ => Err(err),
     }
 }
@@ -201,9 +310,10 @@ fn depth_error(expected: &str) -> PhpException {
 /// @param int       $depth       Maximum nesting depth of the structure being decoded. The value must be greater than 0,
 ///                               and less than or equal to 2147483647. Values above 2048 have no further effect.
 ///
-/// @return mixed The value encoded in JSON5 in appropriate PHP type. Values true, false and null (case-insensitive)
-///               are returned as <b>TRUE</b>, <b>FALSE</b> and <b>NULL</b> respectively. <b>NULL<b> is returned if
-///               the JSON5 cannot be decoded.
+/// @return mixed The value encoded in JSON5 in appropriate PHP type. Values true, false and null are returned as
+///               <b>TRUE</b>, <b>FALSE</b> and <b>NULL</b> respectively.
+///
+/// @throws Json5Exception If the JSON5 cannot be decoded.
 #[php_function]
 #[php(name = "json5_decode", defaults(depth = 512))]
 pub fn json5_decode(json5: String, associative: Option<WeakBool>, depth: i64) -> PhpResult<Zval> {
@@ -215,24 +325,22 @@ pub fn json5_decode(json5: String, associative: Option<WeakBool>, depth: i64) ->
         return Err(depth_error("less than or equal to 2147483647"));
     }
 
-    let depth_exceeded = Cell::new(false);
+    let reason = Cell::new(Reason::Syntax);
     let decoder = Decoder {
         associative: associative.is_some_and(|b| b.0),
         // Like with json_decode(), the innermost value counts as a level, too
         depth: MAX_DEPTH.min(depth as usize) - 1,
-        depth_exceeded: &depth_exceeded,
+        reason: &reason,
     };
 
-    parse(&json5, decoder).map_err(|_| {
-        if depth_exceeded.get() {
-            "Maximum stack depth exceeded".into()
-        } else {
-            "Syntax error".into()
-        }
+    parse(&json5, decoder).map_err(|err| {
+        Json5Exception::from_error(&err, reason.get(), &json5).unwrap_or_else(|err| err)
     })
 }
 
 #[php_module]
 pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(json5_decode))
+    module
+        .class::<Json5Exception>()
+        .function(wrap_function!(json5_decode))
 }

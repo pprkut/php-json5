@@ -5,79 +5,79 @@ Test json5_decode() with invalid JSON
 
 try {
   var_dump(json5_decode(""));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode("", 1));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode("", 0));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode(".", 1));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode(".", 0));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode("<?>"));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode(";"));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode("руссиш"));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode("blah"));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode('{ "": { "": "" }'));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 try {
   var_dump(json5_decode('{ "": "": "" } }'));
-} catch (Exception $e) {
+} catch (Json5Exception $e) {
   var_dump($e);
 }
 
 ?>
 --EXPECTF--
-object(Exception)#1 (7) {
+object(Json5Exception)#1 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(50) "Syntax error: EOF parsing value at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -102,13 +102,13 @@ object(Exception)#1 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#2 (7) {
+object(Json5Exception)#2 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(50) "Syntax error: EOF parsing value at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -135,13 +135,13 @@ object(Exception)#2 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#1 (7) {
+object(Json5Exception)#1 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(50) "Syntax error: EOF parsing value at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -168,13 +168,13 @@ object(Exception)#1 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#2 (7) {
+object(Json5Exception)#2 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(47) "Syntax error: invalid number at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -201,13 +201,13 @@ object(Exception)#2 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#1 (7) {
+object(Json5Exception)#1 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(47) "Syntax error: invalid number at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -234,13 +234,13 @@ object(Exception)#1 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#2 (7) {
+object(Json5Exception)#2 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(47) "Syntax error: expected value at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -265,13 +265,13 @@ object(Exception)#2 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#1 (7) {
+object(Json5Exception)#1 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(47) "Syntax error: expected value at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -296,13 +296,13 @@ object(Exception)#1 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#2 (7) {
+object(Json5Exception)#2 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(47) "Syntax error: expected value at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -327,13 +327,13 @@ object(Exception)#2 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#1 (7) {
+object(Json5Exception)#1 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(47) "Syntax error: expected value at line 1 column 1"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -358,13 +358,13 @@ object(Exception)#1 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#2 (7) {
+object(Json5Exception)#2 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(52) "Syntax error: EOF parsing object at line 1 column 17"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>
@@ -389,13 +389,13 @@ object(Exception)#2 (7) {
   ["previous":"Exception":private]=>
   NULL
 }
-object(Exception)#1 (7) {
+object(Json5Exception)#1 (7) {
   ["message":protected]=>
-  string(12) "Syntax error"
+  string(47) "Syntax error: expected comma at line 1 column 9"
   ["string":"Exception":private]=>
   string(0) ""
   ["code":protected]=>
-  int(0)
+  int(4)
   ["file":protected]=>
   string(%d) "%s"
   ["line":protected]=>

@@ -22,7 +22,7 @@ foreach ($files as $file) {
     try {
         json5_decode(file_get_contents($file));
         $accepted = true;
-    } catch (Exception $e) {
+    } catch (Json5Exception $e) {
         $accepted = false;
     }
 
