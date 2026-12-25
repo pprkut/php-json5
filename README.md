@@ -158,3 +158,29 @@ Invalid arguments throw a `TypeError` or `ValueError`, like for any other functi
   `JSON_BIGINT_AS_STRING`, like in `json_decode()`.
 - Arrays and objects can't be nested more than 2047 levels deep, however high `$depth` is.
   `json_decode()` has such a limit as well, but a higher one.
+
+## Performance
+
+The time it takes to decode a document into objects, compared with `json_decode()` and the userspace
+decoders [colinodell/json5](https://packagist.org/packages/colinodell/json5) 3.1.1 and
+[serafim/json5](https://packagist.org/packages/serafim/json5) 1.0.0:
+
+| Document                 | `json_decode()` | `json5_decode()` | colinodell/json5 | serafim/json5 |
+| ------------------------ | --------------: | ---------------: | ---------------: | ------------: |
+| Small JSON (0.4 kB)      |          3.0 µs |           4.2 µs |           3.1 µs |      614.2 µs |
+| Large JSON (989.5 kB)    |          6.6 ms |           8.3 ms |           6.7 ms |    1,575.2 ms |
+| Small JSON5 (0.9 kB)     |               – |           6.2 µs |         124.6 µs |      826.7 µs |
+| Large JSON5 (2,026.7 kB) |               – |          14.0 ms |         287.1 ms |    2,585.1 ms |
+
+colinodell/json5 tries `json_decode()` first, so it's as fast for plain JSON. The JSON5 documents have
+the same data as the JSON ones, but with comments, indentation, unquoted keys and hexadecimal
+numbers.
+
+This was measured with PHP 8.3 on a virtual machine with an Intel Xeon processor at 2.1 GHz, without
+JIT. To run the benchmark yourself, use a release build and [Composer](https://getcomposer.org):
+
+```sh
+cargo build --release
+composer install --working-dir=benchmark
+php -d extension="$PWD/target/release/libphp_json5.so" benchmark/run.php
+```

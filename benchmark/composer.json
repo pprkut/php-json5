@@ -1,0 +1,14 @@
+{
+    "description": "Decoders to compare php-json5 with",
+    "license": "MIT",
+    "require": {
+        "php": "^8.2",
+        "colinodell/json5": "^3.1",
+        "serafim/json5": "^1.0"
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        }
+    }
+}

@@ -9,6 +9,12 @@ path = ["README.md", "Cargo.lock"]
 SPDX-FileCopyrightText = "Copyright 2023 Heinz Wiesinger, Amsterdam, The Netherlands"
 SPDX-License-Identifier = "CC0-1.0"
 
+# JSON doesn't support comments.
+[[annotations]]
+path = "benchmark/composer.*"
+SPDX-FileCopyrightText = "Copyright 2026 Heinz Wiesinger, Amsterdam, The Netherlands"
+SPDX-License-Identifier = "CC0-1.0"
+
 # PHP's test runner, copied from php-src.
 [[annotations]]
 path = "run-tests.php"

@@ -41,4 +41,7 @@ tests/*.exp
 tests/*.log
 tests/*.sh
 
+### CUSTOM: Benchmark ###
+benchmark/vendor/
+
 # End of https://www.toptal.com/developers/gitignore/api/kate,kdevelop4,rust,rust-analyzer
