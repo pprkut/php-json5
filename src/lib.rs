@@ -7,22 +7,26 @@ mod document;
 
 use document::{quote_big_integers, remove_from_strings, substitute_invalid_utf8};
 use ext_php_rs::args::Arg;
+use ext_php_rs::boxed::ZBox;
 use ext_php_rs::builders::FunctionBuilder;
 use ext_php_rs::class::RegisteredClass;
 use ext_php_rs::convert::IntoZval;
 use ext_php_rs::exception::PhpResult;
-use ext_php_rs::ffi::{ext_php_rs_compiler_globals, zend_hash_str_find_ptr_lc};
+use ext_php_rs::ffi::{
+    ext_php_rs_compiler_globals, zend_hash_str_find_ptr_lc, zend_hash_str_update,
+};
 use ext_php_rs::flags::DataType;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendClassObject, ZendHashTable, ZendLong, ZendObject, Zval};
 use ext_php_rs::zend::{ce, run_handler, ClassEntry, ExecuteData};
 use json5::{ErrorCode, Position};
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::convert::Infallible;
 use std::ffi::{c_char, c_int};
 use std::fmt::{self, Formatter};
-use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
 use std::panic::AssertUnwindSafe;
 use std::str::{self, Utf8Error};
 use std::{ptr, slice};
@@ -282,71 +286,112 @@ impl<'de> Visitor<'de> for Decoder<'_> {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Zval, A::Error> {
         let nested = self.nested()?;
+        let key = Key { decoder: self };
         let mut zv = Zval::new();
 
         if self.associative {
             let mut ht = ZendHashTable::new();
 
-            while let Some((key, value)) = map.next_entry_seed(PhantomData::<String>, nested)? {
-                ht.insert(key.as_str(), value).map_err(A::Error::custom)?;
+            while let Some((key, value)) = map.next_entry_seed(key, nested)? {
+                ht.insert(&*key, value).map_err(A::Error::custom)?;
             }
 
             zv.set_hashtable(ht);
         } else {
-            let mut obj = ZendObject::new_stdclass();
+            let mut object = ZendObject::new_stdclass();
+            let mut properties = ZendHashTable::new();
 
-            let name = PropertyName {
-                reason: self.reason,
-            };
-
-            while let Some((key, value)) = map.next_entry_seed(name, nested)? {
-                obj.set_property(&key, value).map_err(A::Error::custom)?;
+            while let Some((key, value)) = map.next_entry_seed(key, nested)? {
+                insert_property(&mut properties, &key, value);
             }
 
-            zv.set_object(&mut obj);
+            set_properties(&mut object, properties);
+            zv.set_object(&mut object);
         }
 
         Ok(zv)
     }
 }
 
-/// Decodes an object key to the name of a property
+/// Adds a property to the ones for `set_properties()`
 ///
-/// PHP doesn't allow names that start with a null byte, as it uses them for private and protected
-/// properties.
+/// Other than `ZendHashTable::insert()`, it doesn't turn numeric strings into integers, which aren't
+/// valid as the name of a property.
+fn insert_property(properties: &mut ZendHashTable, name: &str, value: Zval) {
+    // The array takes over the reference to the value
+    let mut value = ManuallyDrop::new(value);
+
+    // SAFETY: The name is only read, up to its length. The value is copied to the array.
+    unsafe {
+        zend_hash_str_update(
+            properties,
+            name.as_ptr().cast(),
+            name.len(),
+            &raw mut *value,
+        );
+    }
+}
+
+/// Sets all properties of a new `stdClass` object
+///
+/// It's what PHP does to cast an array to an object. That's faster than setting one property after the
+/// other, which has to consider visibility, hooks and the like.
+fn set_properties(object: &mut ZendObject, properties: ZBox<ZendHashTable>) {
+    // As `stdClass` doesn't declare any properties, a new object has no array for them yet, and may
+    // stay without one
+    if !properties.is_empty() {
+        object.properties = properties.into_raw();
+    }
+}
+
+/// Decodes the key of an object
 #[derive(Clone, Copy)]
-struct PropertyName<'a> {
-    /// Set if the name is invalid
-    reason: &'a Cell<Reason>,
+struct Key<'a> {
+    /// The decoder of the object
+    decoder: Decoder<'a>,
 }
 
-impl<'de> DeserializeSeed<'de> for PropertyName<'_> {
-    type Value = String;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<String, D::Error> {
-        deserializer.deserialize_string(self)
-    }
-}
-
-impl Visitor<'_> for PropertyName<'_> {
-    type Value = String;
-
-    fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
-        formatter.write_str("a property name")
-    }
-
-    fn visit_str<E: Error>(self, name: &str) -> Result<String, E> {
-        self.visit_string(name.to_owned())
-    }
-
-    fn visit_string<E: Error>(self, name: String) -> Result<String, E> {
-        if name.starts_with('\0') {
-            self.reason.set(Reason::InvalidPropertyName);
+impl Key<'_> {
+    /// Returns an error if the key isn't possible
+    ///
+    /// PHP doesn't allow names of properties that start with a null byte, as it uses them for private
+    /// and protected properties.
+    fn check<'de, E: Error>(self, key: Cow<'de, str>) -> Result<Cow<'de, str>, E> {
+        if !self.decoder.associative && key.starts_with('\0') {
+            self.decoder.reason.set(Reason::InvalidPropertyName);
 
             return Err(E::custom(Reason::InvalidPropertyName.message()));
         }
 
-        Ok(name)
+        Ok(key)
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for Key<'_> {
+    type Value = Cow<'de, str>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Key<'_> {
+    type Value = Cow<'de, str>;
+
+    fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+        formatter.write_str("a key")
+    }
+
+    fn visit_borrowed_str<E: Error>(self, key: &'de str) -> Result<Self::Value, E> {
+        self.check(Cow::Borrowed(key))
+    }
+
+    fn visit_str<E: Error>(self, key: &str) -> Result<Self::Value, E> {
+        self.visit_string(key.to_owned())
+    }
+
+    fn visit_string<E: Error>(self, key: String) -> Result<Self::Value, E> {
+        self.check(Cow::Owned(key))
     }
 }
 

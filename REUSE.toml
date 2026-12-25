@@ -61,6 +61,7 @@ path = [
     "tests/json5_numbers.phpt",
     "tests/json5_numbers_64bit.phpt",
     "tests/json5_object_keys.phpt",
+    "tests/json5_object_usage.phpt",
     "tests/json5_strings.phpt",
     "tests/json5_tests.phpt",
 ]
